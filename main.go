@@ -57,7 +57,7 @@ func readMemStats() (MemStats, error) {
 	}
 
 	return MemStats{
-		TotalKB:     total, 		AvailableKB: available,
+		TotalKB: total, AvailableKB: available,
 		UsedKB:      used,
 		UsedPercent: usedPercent,
 	}, nil
@@ -66,53 +66,82 @@ func readMemStats() (MemStats, error) {
 func main() {
 	jsonOut := flag.Bool("json", false, "output as JSON")
 	interval := flag.Int("interval", 0, "repeat every N seconds (0 = run once)")
+	cpuWarn := flag.Float64("cpu-warn", 0, "warn if CPU usage >= N percent (0 = disabled)")
+	memWarn := flag.Float64("mem-warn", 0, "warn if memory usage >= N percent (0 = disabled)")
 	flag.Parse()
 
-	runOnce := func() {
-	stats, err := readMemStats()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+	type Output struct {
+		MemStats
+		CPUPercent float64  `json:"cpu_percent"`
+		Status     string   `json:"status"`
+		Violations []string `json:"violations,omitempty"`
 	}
 
-	cpuUsage, err := readCPUUsage()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
-	}
-
-	if *jsonOut {
-		type Output struct {
-			MemStats
-			CPUPercent float64 `json:"cpu_percent"`
+	runOnce := func() int {
+		stats, err := readMemStats()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 1
 		}
 
-		out := Output{
-			MemStats:   stats,
-			CPUPercent: cpuUsage,
+		cpuUsage, err := readCPUUsage()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "error:", err)
+			return 1
 		}
 
-		b, _ := json.MarshalIndent(out, "", "  ")
-		fmt.Println(string(b))
-		return
-	}
+		status := "OK"
+		var violations []string
 
-	fmt.Printf("MemTotal: %d kB\n", stats.TotalKB)
-	fmt.Printf("MemAvailable: %d kB\n", stats.AvailableKB)
-	fmt.Printf("MemUsed: %d kB\n", stats.UsedKB)
-	fmt.Printf("MemUsed: %.2f%%\n", stats.UsedPercent)
-	fmt.Printf("CPU Usage: %.2f%%\n", cpuUsage)
-}
+		if *cpuWarn > 0 && cpuUsage >= *cpuWarn {
+			status = "WARN"
+			violations = append(violations, fmt.Sprintf("cpu_percent>=%.2f (got %.2f)", *cpuWarn, cpuUsage))
+		}
+		if *memWarn > 0 && stats.UsedPercent >= *memWarn {
+			status = "WARN"
+			violations = append(violations, fmt.Sprintf("mem_used_percent>=%.2f (got %.2f)", *memWarn, stats.UsedPercent))
+		}
+
+		if *jsonOut {
+			out := Output{
+				MemStats:   stats,
+				CPUPercent: cpuUsage,
+				Status:     status,
+				Violations: violations,
+			}
+			b, _ := json.MarshalIndent(out, "", "  ")
+			fmt.Println(string(b))
+		} else {
+			fmt.Printf("MemTotal: %d kB\n", stats.TotalKB)
+			fmt.Printf("MemAvailable: %d kB\n", stats.AvailableKB)
+			fmt.Printf("MemUsed: %d kB\n", stats.UsedKB)
+			fmt.Printf("MemUsed: %.2f%%\n", stats.UsedPercent)
+			fmt.Printf("CPU Usage: %.2f%%\n", cpuUsage)
+
+			if status == "WARN" {
+				fmt.Fprintln(os.Stderr, "WARN:", strings.Join(violations, "; "))
+			}
+		}
+
+		if status == "WARN" {
+			return 2
+		}
+		return 0
+	}
 
 	if *interval <= 0 {
-	runOnce()
-	return
-}
+		os.Exit(runOnce())
+	}
+
 	for {
-		runOnce()
+		code := runOnce()
+		if code != 0 {
+			os.Exit(code) // automation-friendly: fail fast on first breach
+		}
 		time.Sleep(time.Duration(*interval) * time.Second)
 	}
 }
+
 func readCPUUsage() (float64, error) {
 	readStat := func() (idle, total int64, err error) {
 		file, err := os.Open("/proc/stat")
@@ -128,7 +157,7 @@ func readCPUUsage() (float64, error) {
 				val, _ := strconv.ParseInt(fields[i], 10, 64)
 				total += val
 				if i == 4 || i == 5 { // idle + iowait
-   				 idle += val
+					idle += val
 				}
 			}
 		}
