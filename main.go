@@ -65,8 +65,10 @@ func readMemStats() (MemStats, error) {
 
 func main() {
 	jsonOut := flag.Bool("json", false, "output as JSON")
+	interval := flag.Int("interval", 0, "repeat every N seconds (0 = run once)")
 	flag.Parse()
 
+	runOnce := func() {
 	stats, err := readMemStats()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
@@ -100,6 +102,16 @@ func main() {
 	fmt.Printf("MemUsed: %d kB\n", stats.UsedKB)
 	fmt.Printf("MemUsed: %.2f%%\n", stats.UsedPercent)
 	fmt.Printf("CPU Usage: %.2f%%\n", cpuUsage)
+}
+
+	if *interval <= 0 {
+	runOnce()
+	return
+}
+	for {
+		runOnce()
+		time.Sleep(time.Duration(*interval) * time.Second)
+	}
 }
 func readCPUUsage() (float64, error) {
 	readStat := func() (idle, total int64, err error) {
