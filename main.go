@@ -8,6 +8,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type MemStats struct {
@@ -56,8 +57,7 @@ func readMemStats() (MemStats, error) {
 	}
 
 	return MemStats{
-		TotalKB:     total,
-		AvailableKB: available,
+		TotalKB:     total, 		AvailableKB: available,
 		UsedKB:      used,
 		UsedPercent: usedPercent,
 	}, nil
@@ -73,8 +73,24 @@ func main() {
 		os.Exit(1)
 	}
 
+	cpuUsage, err := readCPUUsage()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(1)
+	}
+
 	if *jsonOut {
-		b, _ := json.MarshalIndent(stats, "", "  ")
+		type Output struct {
+			MemStats
+			CPUPercent float64 `json:"cpu_percent"`
+		}
+
+		out := Output{
+			MemStats:   stats,
+			CPUPercent: cpuUsage,
+		}
+
+		b, _ := json.MarshalIndent(out, "", "  ")
 		fmt.Println(string(b))
 		return
 	}
@@ -83,4 +99,41 @@ func main() {
 	fmt.Printf("MemAvailable: %d kB\n", stats.AvailableKB)
 	fmt.Printf("MemUsed: %d kB\n", stats.UsedKB)
 	fmt.Printf("MemUsed: %.2f%%\n", stats.UsedPercent)
+	fmt.Printf("CPU Usage: %.2f%%\n", cpuUsage)
+}
+func readCPUUsage() (float64, error) {
+	readStat := func() (idle, total int64, err error) {
+		file, err := os.Open("/proc/stat")
+		if err != nil {
+			return
+		}
+		defer file.Close()
+
+		scanner := bufio.NewScanner(file)
+		if scanner.Scan() {
+			fields := strings.Fields(scanner.Text())
+			for i := 1; i < len(fields); i++ {
+				val, _ := strconv.ParseInt(fields[i], 10, 64)
+				total += val
+				if i == 4 { // idle
+					idle = val
+				}
+			}
+		}
+		return
+	}
+
+	idle1, total1, _ := readStat()
+	time.Sleep(500 * time.Millisecond)
+	idle2, total2, _ := readStat()
+
+	idleDelta := idle2 - idle1
+	totalDelta := total2 - total1
+
+	if totalDelta == 0 {
+		return 0, nil
+	}
+
+	usage := 100 * (1 - float64(idleDelta)/float64(totalDelta))
+	return usage, nil
 }
