@@ -115,8 +115,8 @@ func readCPUUsage() (float64, error) {
 			for i := 1; i < len(fields); i++ {
 				val, _ := strconv.ParseInt(fields[i], 10, 64)
 				total += val
-				if i == 4 { // idle
-					idle = val
+				if i == 4 || i == 5 { // idle + iowait
+   				 idle += val
 				}
 			}
 		}
@@ -124,7 +124,7 @@ func readCPUUsage() (float64, error) {
 	}
 
 	idle1, total1, _ := readStat()
-	time.Sleep(500 * time.Millisecond)
+	time.Sleep(1000 * time.Millisecond)
 	idle2, total2, _ := readStat()
 
 	idleDelta := idle2 - idle1
